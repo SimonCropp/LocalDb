@@ -10,14 +10,7 @@ static class HelperExeResolver
     {
         var basedir = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd('/', '\\'));
         var configFolder = basedir.Parent ?? throw new InvalidOperationException($"Unexpected base directory layout: {basedir}");
-        var helperPath = Path.GetFullPath(
-            Path.Combine(
-                ProjectFiles.SolutionDirectory,
-                project,
-                "bin",
-                configFolder.Name,
-                basedir.Name,
-                $"{project}.exe"));
+        var helperPath = ProjectFiles.SolutionDirectory + project + "bin" + configFolder.Name + basedir.Name + $"{project}.exe";
 
         if (!File.Exists(helperPath))
         {
