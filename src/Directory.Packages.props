@@ -8,7 +8,7 @@
     <PackageVersion Include="ConfigureAwait.Fody" Version="3.4.1" />
     <PackageVersion Include="EntityFramework" Version="6.5.2" />
     <PackageVersion Include="Fody" Version="6.9.3" />
-    <PackageVersion Include="MarkdownSnippets.MsBuild" Version="30.0.1" />
+    <PackageVersion Include="MarkdownSnippets.MsBuild" Version="31.0.0" />
     <PackageVersion Include="MethodTimer.Fody" Version="3.2.3" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
@@ -40,8 +40,8 @@
     <PackageVersion Include="Verify.XunitV3" Version="33.9.0" />
     <PackageVersion Include="MSTest" Version="4.5.3" />
     <PackageVersion Include="Verify.MSTest" Version="33.9.0" />
-    <PackageVersion Include="TUnit" Version="1.91.0" />
-    <PackageVersion Include="TUnit.Core" Version="1.91.0" />
+    <PackageVersion Include="TUnit" Version="1.92.1" />
+    <PackageVersion Include="TUnit.Core" Version="1.92.1" />
     <PackageVersion Include="Verify.TUnit" Version="33.9.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
     <!-- Pins the transitive packages past GHSA-jhxf-6qff-p2jg. -->
