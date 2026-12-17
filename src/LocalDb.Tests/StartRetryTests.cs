@@ -173,4 +173,23 @@ public class StartRetryTests
         AreEqual(1, reads);
         return Verify(exception.Message);
     }
+
+    [Test]
+    public Task ThrowsWithSectorSizeCause()
+    {
+        var exception = Throws<Exception>(
+            () => StartRetry.Run(
+                "Instance",
+                "start",
+                () => StartRetry.SqlServerStartupFailed,
+                () => false,
+                () => { },
+                () => """
+                      Last 2 lines of error.log:
+                      Error: 5178, Severity: 16, State: 1.
+                      Cannot use file 'master.mdf' because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192.
+                      """,
+                _ => { }))!;
+        return Verify(exception.Message);
+    }
 }
