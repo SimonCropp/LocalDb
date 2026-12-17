@@ -53,6 +53,48 @@ jobs:
       - name: Build
         run: dotnet build src --configuration Release ${{ env.VERSION_ARGUMENT }}
 
+      # Some runner VMs sit on storage reporting a physical sector size over 4 KB, and SQL Server
+      # then refuses to start (error 5178: "originally formatted with sector size 4096 and is now on
+      # a volume with sector size 8192"). The registry fix (ForcedPhysicalSectorSizeInBytes) needs a
+      # reboot, so instead put every LocalDB file on a VHDX, whose physical sector size is 4 KB:
+      # the instance folder (master, tempdb, error logs) through a junction, since LocalDB derives
+      # it from LOCALAPPDATA, and the data folder through LocalDBData.
+      - name: Put LocalDB files on a 4 KB sector volume
+        shell: pwsh
+        run: |
+          $workspaceDrive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          fsutil fsinfo sectorinfo $workspaceDrive
+
+          $vhd = Join-Path $env:RUNNER_TEMP 'localdb.vhdx'
+          $script = Join-Path $env:RUNNER_TEMP 'localdb-diskpart.txt'
+          Set-Content $script @(
+            "create vdisk file=`"$vhd`" maximum=20480 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            'attach vdisk',
+            'create partition primary',
+            'format fs=ntfs quick label=LocalDb',
+            'assign letter=L'
+          )
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0) { throw "diskpart failed: $LASTEXITCODE" }
+          fsutil fsinfo sectorinfo L:
+
+          $instances = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances'
+          $target = 'L:\Instances'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          if (Test-Path $instances) {
+            sqllocaldb stop MSSQLLocalDB -k 2>&1 | Out-Null
+            Copy-Item (Join-Path $instances '*') $target -Recurse -Force
+            Remove-Item $instances -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force (Split-Path $instances) | Out-Null
+          New-Item -ItemType Junction -Path $instances -Target $target | Out-Null
+
+          New-Item -ItemType Directory -Force 'L:\LocalDb' | Out-Null
+          "LocalDBData=L:\LocalDb" >> $env:GITHUB_ENV
+          # a failed stop of a missing default instance must not fail the step
+          $global:LASTEXITCODE = 0
+
       # The whole solution in one run, with the test projects in parallel, as a developer runs it.
       - name: Test
         run: dotnet test --solution src/LocalDb.slnx --configuration Release --no-build --no-restore
