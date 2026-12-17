@@ -62,8 +62,8 @@ jobs:
       - name: Put LocalDB files on a 4 KB sector volume
         shell: pwsh
         run: |
-          $workspaceDrive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
-          fsutil fsinfo sectorinfo $workspaceDrive
+          # C: holds LOCALAPPDATA and TEMP, where LocalDB would otherwise put its files
+          fsutil fsinfo sectorinfo C:
 
           $vhd = Join-Path $env:RUNNER_TEMP 'localdb.vhdx'
           $script = Join-Path $env:RUNNER_TEMP 'localdb-diskpart.txt'
@@ -78,6 +78,10 @@ jobs:
           diskpart /s $script
           if ($LASTEXITCODE -ne 0) { throw "diskpart failed: $LASTEXITCODE" }
           fsutil fsinfo sectorinfo L:
+          # a new volume's root only grants non-admin tokens limited rights, and sqlservr then fails
+          # to open master.mdf with OS error 5
+          icacls L:\ /grant '*S-1-1-0:(OI)(CI)F'
+          if ($LASTEXITCODE -ne 0) { throw "icacls failed: $LASTEXITCODE" }
 
           $instances = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances'
           $target = 'L:\Instances'
