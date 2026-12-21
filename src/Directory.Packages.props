@@ -41,7 +41,7 @@
     <PackageVersion Include="MSTest" Version="4.5.3" />
     <PackageVersion Include="Verify.MSTest" Version="33.9.4" />
     <PackageVersion Include="TUnit" Version="1.95.8" />
-    <PackageVersion Include="TUnit.Core" Version="1.95.8" />
+    <PackageVersion Include="TUnit.Core" Version="1.95.9" />
     <PackageVersion Include="Verify.TUnit" Version="33.9.4" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
     <!-- Pins the transitive packages past GHSA-jhxf-6qff-p2jg. -->
