@@ -1,0 +1,20 @@
+﻿Failed to start LocalDB instance after 3 attempts.
+name: Instance
+HRESULT: 0x89C5010A
+
+Cause: SQL Server error 945 on the resource database (mssqlsystemresource), which ships in the LocalDB install directory (%ProgramFiles%\Microsoft SQL Server\<version>\LocalDB). This usually means the install directory is on a volume reporting a physical sector size over 4 KB, which SQL Server does not support, and only the instance and data directories have been moved off it.
+To confirm, run 'fsutil fsinfo sectorinfo C:' from an elevated prompt, with the install directory's drive in place of C:, and check PhysicalBytesPerSectorForPerformance is over 4096.
+To fix, either:
+ * Set the registry value ForcedPhysicalSectorSizeInBytes (REG_MULTI_SZ) to '* 4095' under HKLM\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device, then reboot.
+   See https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
+ * Or also put the install directory on a volume with a sector size of 4 KB or less. LocalDB has no setting for it, so mount a volume at the install directory.
+
+To cleanup perform the following actions:
+ * Execute 'sqllocaldb stop Instance -k'
+ * Execute 'sqllocaldb delete Instance'
+ * Delete the instance data directory
+
+Last 3 lines of error.log:
+There have been 256 misaligned log IOs which required falling back to synchronous IO.  The current IO is on file C:\Program Files\Microsoft SQL Server\150\LocalDB\Binn\mssqlsystemresource.ldf.
+Error: 945, Severity: 14, State: 2.
+Database 'mssqlsystemresource' cannot be opened due to inaccessible files or insufficient memory or disk space.  See the SQL Server errorlog for details.

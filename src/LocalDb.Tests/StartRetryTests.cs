@@ -17,7 +17,9 @@ public class StartRetryTests
             () => false,
             () => recovers++,
             () => null,
-            _ => { });
+            _ =>
+            {
+            });
         AreEqual(1, starts);
         AreEqual(0, recovers);
     }
@@ -79,7 +81,9 @@ public class StartRetryTests
             () => true,
             () => recovers++,
             () => null,
-            _ => { });
+            _ =>
+            {
+            });
         AreEqual(0, recovers);
     }
 
@@ -87,19 +91,22 @@ public class StartRetryTests
     public Task ThrowsAfterMaxAttempts()
     {
         var starts = 0;
-        var exception = Throws<Exception>(
-            () => StartRetry.Run(
-                "Instance",
-                "start",
-                () =>
-                {
-                    starts++;
-                    return StartRetry.SqlServerStartupFailed;
-                },
-                () => false,
-                () => { },
-                () => null,
-                _ => { }))!;
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "start",
+            () =>
+            {
+                starts++;
+                return StartRetry.SqlServerStartupFailed;
+            },
+            () => false,
+            () =>
+            {
+            },
+            () => null,
+            _ =>
+            {
+            }))!;
         AreEqual(StartRetry.MaxAttempts, starts);
         return Verify(exception.Message)
             .Snapshot(
@@ -120,19 +127,20 @@ public class StartRetryTests
     {
         var creates = 0;
         var recovers = 0;
-        var exception = Throws<Exception>(
-            () => StartRetry.Run(
-                "Instance",
-                "create",
-                () =>
-                {
-                    creates++;
-                    return StartRetry.SqlServerStartupFailed;
-                },
-                () => false,
-                () => recovers++,
-                () => null,
-                _ => { }))!;
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "create",
+            () =>
+            {
+                creates++;
+                return StartRetry.SqlServerStartupFailed;
+            },
+            () => false,
+            () => recovers++,
+            () => null,
+            _ =>
+            {
+            }))!;
         AreEqual(StartRetry.MaxAttempts, creates);
         AreEqual(StartRetry.MaxAttempts - 1, recovers);
         return Verify(exception.Message)
@@ -153,23 +161,26 @@ public class StartRetryTests
     public Task ThrowsWithErrorLog()
     {
         var reads = 0;
-        var exception = Throws<Exception>(
-            () => StartRetry.Run(
-                "Instance",
-                "start",
-                () => StartRetry.SqlServerStartupFailed,
-                () => false,
-                () => { },
-                () =>
-                {
-                    reads++;
-                    return """
-                        Last 2 lines of error.log:
-                        Error: 17204, Severity: 16, State: 1.
-                        FCB::Open failed: Could not open file master.mdf
-                        """;
-                },
-                _ => { }))!;
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "start",
+            () => StartRetry.SqlServerStartupFailed,
+            () => false,
+            () =>
+            {
+            },
+            () =>
+            {
+                reads++;
+                return """
+                       Last 2 lines of error.log:
+                       Error: 17204, Severity: 16, State: 1.
+                       FCB::Open failed: Could not open file master.mdf
+                       """;
+            },
+            _ =>
+            {
+            }))!;
         AreEqual(1, reads);
         return Verify(exception.Message);
     }
@@ -177,19 +188,69 @@ public class StartRetryTests
     [Test]
     public Task ThrowsWithSectorSizeCause()
     {
-        var exception = Throws<Exception>(
-            () => StartRetry.Run(
-                "Instance",
-                "start",
-                () => StartRetry.SqlServerStartupFailed,
-                () => false,
-                () => { },
-                () => """
-                      Last 2 lines of error.log:
-                      Error: 5178, Severity: 16, State: 1.
-                      Cannot use file 'master.mdf' because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192.
-                      """,
-                _ => { }))!;
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "start",
+            () => StartRetry.SqlServerStartupFailed,
+            () => false,
+            () =>
+            {
+            },
+            () => """
+                  Last 2 lines of error.log:
+                  Error: 5178, Severity: 16, State: 1.
+                  Cannot use file 'master.mdf' because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192.
+                  """,
+            _ =>
+            {
+            }))!;
+        return Verify(exception.Message);
+    }
+
+    [Test]
+    public Task ThrowsWithResourceDatabaseCause()
+    {
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "start",
+            () => StartRetry.SqlServerStartupFailed,
+            () => false,
+            () =>
+            {
+            },
+            () => """
+                  Last 3 lines of error.log:
+                  There have been 256 misaligned log IOs which required falling back to synchronous IO.  The current IO is on file C:\Program Files\Microsoft SQL Server\150\LocalDB\Binn\mssqlsystemresource.ldf.
+                  Error: 945, Severity: 14, State: 2.
+                  Database 'mssqlsystemresource' cannot be opened due to inaccessible files or insufficient memory or disk space.  See the SQL Server errorlog for details.
+                  """,
+            _ =>
+            {
+            }))!;
+        return Verify(exception.Message);
+    }
+
+    // Error 945 has other causes, such as a missing file, so on any other database it gets no
+    // sector size explanation
+    [Test]
+    public Task ThrowsWithoutCauseForUserDatabase945()
+    {
+        var exception = Throws<Exception>(() => StartRetry.Run(
+            "Instance",
+            "start",
+            () => StartRetry.SqlServerStartupFailed,
+            () => false,
+            () =>
+            {
+            },
+            () => """
+                  Last 2 lines of error.log:
+                  Error: 945, Severity: 14, State: 2.
+                  Database 'Tests' cannot be opened due to inaccessible files or insufficient memory or disk space.  See the SQL Server errorlog for details.
+                  """,
+            _ =>
+            {
+            }))!;
         return Verify(exception.Message);
     }
 }

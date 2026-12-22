@@ -2,11 +2,15 @@
 name: Instance
 HRESULT: 0x89C5010A
 
-Cause: SQL Server error 5178. The volume holding the instance reports a physical sector size over 4 KB, which SQL Server does not support.
+Cause: SQL Server error 5178. A volume holding LocalDB files reports a physical sector size over 4 KB, which SQL Server does not support.
 To fix, either:
  * Set the registry value ForcedPhysicalSectorSizeInBytes (REG_MULTI_SZ) to '* 4095' under HKLM\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device, then reboot.
    See https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
- * Or put the LocalDB instance directory (%LOCALAPPDATA%\Microsoft\Microsoft SQL Server Local DB\Instances) and the data directory (LocalDBData) on a volume with 4 KB sectors.
+ * Or put all three of these directories on volumes with a sector size of 4 KB or less:
+    - the install directory (%ProgramFiles%\Microsoft SQL Server\<version>\LocalDB), which holds the resource database. Moving only the other two makes the start fail with error 945 on mssqlsystemresource instead.
+    - the instance directory (%LOCALAPPDATA%\Microsoft\Microsoft SQL Server Local DB\Instances)
+    - the data directory (LocalDBData)
+   LocalDB has no setting for the first two, so mount a volume at the install directory, and replace the instance directory with a junction.
 
 To cleanup perform the following actions:
  * Execute 'sqllocaldb stop Instance -k'
