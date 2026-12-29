@@ -229,28 +229,26 @@ public class CallbackInvocationTests
         }
 
         // Second wrapper with same instance (template exists, timestamp matches)
-        using (var wrapper2 = new Wrapper(
+        using var wrapper2 = new Wrapper(
             name,
             DirectoryFinder.Find(name),
             callback: connection =>
             {
                 secondCallbackCount++;
                 return VerifyConnectionWorks(connection);
-            }))
+            });
+        wrapper2.Start(timestamp, TestDbBuilder.CreateTable);
+        await wrapper2.AwaitStart();
+
+        await using (await wrapper2.CreateDatabaseFromTemplate("Database3"))
         {
-            wrapper2.Start(timestamp, TestDbBuilder.CreateTable);
-            await wrapper2.AwaitStart();
-
-            await using (await wrapper2.CreateDatabaseFromTemplate("Database3"))
-            {
-            }
-            await using (await wrapper2.CreateDatabaseFromTemplate("Database4"))
-            {
-            }
-
-            AreEqual(1, secondCallbackCount, "Second wrapper callback should be invoked exactly once");
-            wrapper2.DeleteInstance();
         }
+        await using (await wrapper2.CreateDatabaseFromTemplate("Database4"))
+        {
+        }
+
+        AreEqual(1, secondCallbackCount, "Second wrapper callback should be invoked exactly once");
+        wrapper2.DeleteInstance();
     }
 
     [Test]
