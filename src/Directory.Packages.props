@@ -31,7 +31,7 @@
     <PackageVersion Include="Verify.NUnit" Version="33.9.4" />
     <PackageVersion Include="Verify.EntityFramework" Version="17.0.1" />
     <PackageVersion Include="Verify.SqlServer" Version="12.6.0" />
-    <PackageVersion Include="Argon" Version="0.41.0" />
+    <PackageVersion Include="Argon" Version="0.42.0" />
     <PackageVersion Include="DiffEngine" Version="21.2.4" />
     <PackageVersion Include="EmptyFiles" Version="8.20.2" />
     <PackageVersion Include="SimpleInfoName" Version="3.2.2" />
