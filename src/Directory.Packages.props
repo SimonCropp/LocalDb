@@ -18,7 +18,7 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageVersion Include="Microsoft.Win32.Registry" Version="5.0.0" />
     <PackageVersion Include="NetTopologySuite" Version="2.6.0" />
-    <PackageVersion Include="NUnit" Version="5.0.0" />
+    <PackageVersion Include="NUnit" Version="5.1.0" />
     <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
     <PackageVersion Include="Polyfill" Version="12.2.0" />
     <PackageVersion Include="ProjectDefaults" Version="1.0.197" />
