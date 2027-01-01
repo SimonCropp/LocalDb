@@ -24,6 +24,22 @@ snippet: ExplicitName
 snippet: EfExplicitName
 
 
+## AI sessions and git worktrees
+
+A LocalDB instance belongs to the user of the machine, and not to the process or the checkout that started it. Two test runs that use the same instance name share the template, and the one that starts last can rebuild that template, or replace a database, while the other is using it. Two things are therefore added to the instance name, and to the last segment of the data directory:
+
+ * A prefix of `chatbot_` when the tests are run by an AI CLI, for example Claude Code. So a person and an AI session can run the same tests at once.
+ * A suffix of `_worktree_` and eight hexadecimal characters when the tests are run from a [linked git worktree](https://git-scm.com/docs/git-worktree). The characters are a hash of the path of the worktree, so each worktree has instances of its own, and the same tests can be run in several worktrees at once.
+
+For example, `MyDbContext` becomes `chatbot_MyDbContext_worktree_1A2B3C4D` when run by an AI CLI in a linked worktree. Both apply to a name and a directory that are passed explicitly, as well as to those that are derived.
+
+A worktree is found by looking for `.git` in the directory the test assembly is run from (`AppContext.BaseDirectory`), and then in each of its parents. Names are left as they are in the main checkout of a repository, in a submodule of it, on a build server that clones the repository, and where the output directory is outside the worktree. Two full clones of one repository also use the same names. To run the tests of two clones at once, give each a name of its own.
+
+An instance that a deleted worktree leaves behind is purged in the same way as any other.
+
+To use an instance from outside the tests, for example to connect to it from SQL Server Management Studio, take its name from `SqlInstance.ServerName`. In a snapshot, remove what was added so that the snapshot is the same everywhere. The [module initializer of the NUnit example](/pages/ef-nunit-usage.md#initialize) shows how with [Verify](https://github.com/VerifyTests/Verify).
+
+
 ## The LocalDB instance directory
 
 As well as the data directory above, LocalDB keeps a directory of its own for each instance at `%LocalAppData%\Microsoft\Microsoft SQL Server Local DB\Instances\InstanceName`. It holds the system databases (`master`, `model`, `msdb` and `tempdb`), the error logs, and the extended event files.
@@ -64,6 +80,44 @@ Self hosted agents are worth excluding, as part of provisioning the machine rath
     -dataRoot 'C:\Users\svc-agent\AppData\Local\Temp\LocalDb' `
     -instanceRoot 'C:\Users\svc-agent\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances'
 ```
+
+
+## Disks with sectors over 4 KB
+
+SQL Server supports disks with a physical sector size of 512 bytes or 4 KB, and [no released version supports more](https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size). Some NVMe disks report 8 KB or more. On one of those, LocalDB fails to start, or fails to create or open a database, with one of:
+
+ * Error 5178: `Cannot use file ... because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192`.
+ * Error 5179: `Cannot use file ..., because it is on a volume with sector size 8192`.
+ * Error 5173, after `There have been 256 misaligned log IOs which required falling back to synchronous IO`.
+ * Error 945 on `mssqlsystemresource`, when only the LocalDB install directory is on such a disk.
+
+To confirm, run `fsutil fsinfo sectorinfo C:` from an elevated prompt, and take the larger of `PhysicalBytesPerSectorForAtomicity` and `PhysicalBytesPerSectorForPerformance`.
+
+On a machine that can be restarted, use the registry value that Microsoft's article above describes.
+
+
+### On GitHub hosted runners
+
+Some hosted Windows runners have a `C:` drive that reports 8 KB. Most report 4 KB, so the same build can fail on one run and pass on the next. [The problem is reported](https://github.com/actions/runner-images/issues/15621) for the `windows-2022` image.
+
+The registry value takes effect after a restart, which a job cannot do to its own runner. Instead, put the files on a virtual disk, which reports 4 KB whatever disk it is stored on. Four directories have to move, since SQL Server checks the disk of every file it opens:
+
+ * The LocalDB install directory.
+ * The [instance directory](#the-localdb-instance-directory).
+ * The data directory.
+ * The temp directory, if any test creates or attaches a database there.
+
+The script below moves all four. Save it in the repository, and run it in a step before the first one that uses LocalDB:
+
+```yml
+- name: Put LocalDB files on a 4 KB sector volume
+  shell: pwsh
+  run: ./Move-LocalDb-To-4KB-Volume.ps1
+```
+
+The steps after it get the data and temp directories from the `LocalDBData`, `TEMP` and `TMP` environment variables, so a step that sets one of those itself moves that directory back. The [build of this repository](/.github/workflows/build.yml) runs the same script.
+
+snippet: Move-LocalDb-To-4KB-Volume.ps1
 
 
 ## Building using Azure machines

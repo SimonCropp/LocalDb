@@ -37,6 +37,8 @@
     <Compile Include="..\LocalDb\Wrapper.cs" />
     <Compile Include="..\LocalDb\State.cs" />
     <Compile Include="..\LocalDb\AiCliDetector.cs" />
+    <Compile Include="..\LocalDb\WorktreeDetector.cs" />
+    <Compile Include="..\LocalDb\InstanceNaming.cs" />
 
     <!-- explicit ref to avoid CVE -->
     <PackageReference Include="System.Drawing.Common" />
