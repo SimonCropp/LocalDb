@@ -31,6 +31,22 @@ public class NoDbTests :
         ThrowsAsync<Exception>(Reset);
 
     [Test]
+    [NoDb]
+    public Task Combinations()
+    {
+        string[] inputs = ["a", "bb"];
+        return Combination()
+            .Verify(_ => _.Length, inputs)
+            .Snapshot(
+                """
+                {
+                  a : 1,
+                  bb: 2
+                }
+                """);
+    }
+
+    [Test]
     public void UnmarkedMethodHasDatabase() =>
         IsNotNull(Database);
 }

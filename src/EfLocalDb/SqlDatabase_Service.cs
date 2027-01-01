@@ -40,13 +40,24 @@ public partial class SqlDatabase<TDbContext> :
     /// <summary>
     /// Creates a new <see cref="IServiceScope"/> with its own database connection and DbContext.
     /// The scope's connection and context are independent of <see cref="Connection"/> and <see cref="Context"/>.
+    /// If this database has a <see cref="Transaction"/> the context is part of it, since no other connection can
+    /// see what has been written in the transaction. The scope's connection is not part of the transaction.
     /// </summary>
     /// <returns>A new service scope.</returns>
     public IServiceScope CreateScope()
     {
         var connection = new SqlConnection(ConnectionString);
-        connection.Open();
-        return new ServiceScope(NewDbContext(), connection);
+        try
+        {
+            connection.Open();
+            var context = HasActiveTransaction ? NewEnlistedDbContext() : NewDbContext(connection, null);
+            return new ServiceScope(context, connection);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

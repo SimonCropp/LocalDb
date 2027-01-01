@@ -93,12 +93,8 @@ public partial class SqlDatabase :
     /// </summary>
     public void Dispose()
     {
-        if (Transaction != null)
-        {
-            Transaction.Rollback();
-            Transaction.Dispose();
-        }
-
+        // Rolls back. Not Rollback, since that throws when the transaction has already ended.
+        Transaction?.Dispose();
         Connection.Dispose();
     }
 
@@ -110,7 +106,7 @@ public partial class SqlDatabase :
     {
         if (Transaction != null)
         {
-            await Transaction.RollbackAsync();
+            // Rolls back. Not RollbackAsync, since that throws when the transaction has already ended.
             await Transaction.DisposeAsync();
         }
 

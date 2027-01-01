@@ -215,6 +215,11 @@ public static string DeriveDbName(
 <!-- endSnippet -->
 
 
+## Test framework base classes
+
+The `LocalDbTestBase` classes for MSTest, NUnit, TUnit and xUnit do not use the convention above. They derive the name from the full name of the test class, the name of the test, and any arguments of the test. For example `TheNamespace.TheTests_TheTest_argument1 argument2`. A name that is longer than SQL Server allows is shortened, and ends with a hash of the whole name to keep it unique.
+
+
 ## Explicit name
 
 If full control over the database name is required, there is an overload that takes an explicit name:

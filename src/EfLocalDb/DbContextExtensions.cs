@@ -4,21 +4,26 @@ public static class DbContextExtensions
 {
     internal static IEnumerable<object> ExpandEnumerable(IEnumerable<object> entities, IEnumerable<IEntityType> entityTypes)
     {
-        entityTypes = entityTypes.ToList();
+        var clrTypes = entityTypes.Select(_ => _.ClrType).ToHashSet();
+
+        // A single entity that is also an IEnumerable<object> binds to the overloads that take many
+        if (clrTypes.Contains(entities.GetType()))
+        {
+            yield return entities;
+            yield break;
+        }
+
         foreach (var entity in entities)
         {
-            if (entity is IEnumerable enumerable)
+            if (entity is IEnumerable enumerable &&
+                !clrTypes.Contains(entity.GetType()))
             {
-                var entityType = entity.GetType();
-                if (entityTypes.Any(_ => _.ClrType != entityType))
+                foreach (var nested in enumerable)
                 {
-                    foreach (var nested in enumerable)
-                    {
-                        yield return nested;
-                    }
-
-                    continue;
+                    yield return nested;
                 }
+
+                continue;
             }
 
             yield return entity;

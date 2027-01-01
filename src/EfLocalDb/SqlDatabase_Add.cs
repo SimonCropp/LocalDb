@@ -28,7 +28,7 @@ public partial class SqlDatabase<TDbContext>
     /// <returns>A task representing the asynchronous operation.</returns>
     public async Task AddDataUntracked(IEnumerable<object> entities)
     {
-        await using var context = NewDbContext();
+        await using var context = NewEnlistedDbContext();
         await context.AddData(entities, instance.EntityTypes);
     }
 

@@ -31,43 +31,47 @@ public partial class SqlInstance<TDbContext>
         var (connection, name) = await Wrapper.OpenPooledDatabase();
 
         SqlTransaction? transaction = null;
-        try
+        if (useTransaction)
         {
-            if (useTransaction)
+            try
             {
                 transaction = (SqlTransaction) await connection.BeginTransactionAsync();
             }
-
-            var database = new SqlDatabase<TDbContext>(
-                this,
-                connection,
-                name,
-                constructInstance,
-                () => Task.CompletedTask,
-                null,
-                sqlOptionsBuilder,
-                readOnly: false,
-                transaction: transaction,
-                released: () =>
-                {
-                    Wrapper.ReleasePooled(name);
-                    return Task.CompletedTask;
-                });
-            await database.Start();
-            return database;
-        }
-        catch
-        {
-            // Never strand a lease: without this a failure between lease and hand off would
-            // permanently shrink the pool and eventually deadlock the run.
-            if (transaction != null)
+            catch
             {
-                await transaction.DisposeAsync();
+                // Never strand a lease: without this a failure between lease and hand off would
+                // permanently shrink the pool and eventually deadlock the run.
+                await connection.DisposeAsync();
+                Wrapper.ReleasePooled(name);
+                throw;
             }
-
-            await connection.DisposeAsync();
-            Wrapper.ReleasePooled(name);
-            throw;
         }
+
+        var database = new SqlDatabase<TDbContext>(
+            this,
+            connection,
+            name,
+            constructInstance,
+            () => Task.CompletedTask,
+            null,
+            sqlOptionsBuilder,
+            readOnly: false,
+            transaction: transaction,
+            released: rolledBack =>
+            {
+                if (useTransaction &&
+                    !rolledBack)
+                {
+                    // The transaction ended before the test did, so what the test wrote may have been
+                    // committed, and would be seen by the next test to lease this database.
+                    return Wrapper.ReplacePooled(name);
+                }
+
+                Wrapper.ReleasePooled(name);
+                return Task.CompletedTask;
+            });
+        // On failure this disposes the database, which returns the lease
+        await database.Start();
+        return database;
     }
 }

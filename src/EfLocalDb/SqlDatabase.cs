@@ -46,7 +46,7 @@ public partial class SqlDatabase<TDbContext> :
     IEnumerable<object>? data;
     Action<SqlServerDbContextOptionsBuilder>? sqlOptionsBuilder;
     bool readOnly;
-    Func<Task>? released;
+    Func<bool, Task>? released;
 
     internal SqlDatabase(
         SqlInstance<TDbContext> instance,
@@ -58,7 +58,7 @@ public partial class SqlDatabase<TDbContext> :
         Action<SqlServerDbContextOptionsBuilder>? sqlOptionsBuilder,
         bool readOnly = false,
         SqlTransaction? transaction = null,
-        Func<Task>? released = null)
+        Func<bool, Task>? released = null)
     {
         Name = name;
         this.instance = instance;
@@ -121,23 +121,24 @@ public partial class SqlDatabase<TDbContext> :
     /// </summary>
     public static implicit operator SqlConnection(SqlDatabase<TDbContext> instance) => instance.Connection;
 
-    internal Task Start()
+    internal async Task Start()
     {
-        Context = NewDbContext();
-        NoTrackingContext = NewDbContext(QueryTrackingBehavior.NoTracking);
-
-        if (Transaction is not null)
+        try
         {
-            Context.Database.UseTransaction(Transaction);
-            NoTrackingContext.Database.UseTransaction(Transaction);
-        }
+            Context = NewEnlistedDbContext();
+            NoTrackingContext = NewEnlistedDbContext(QueryTrackingBehavior.NoTracking);
 
-        if (data is not null)
+            if (data is not null)
+            {
+                await AddData(data);
+            }
+        }
+        catch
         {
-            return AddData(data);
+            // The caller never gets this instance, so can not dispose it
+            await DisposeAsync();
+            throw;
         }
-
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -169,10 +170,29 @@ public partial class SqlDatabase<TDbContext> :
     /// </summary>
     /// <param name="tracking">Optional query tracking behavior. If null, uses the DbContext default.</param>
     /// <returns>A new <typeparamref name="TDbContext"/> instance.</returns>
-    public TDbContext NewDbContext(QueryTrackingBehavior? tracking = null)
+    public TDbContext NewDbContext(QueryTrackingBehavior? tracking = null) =>
+        NewDbContext(Connection, tracking);
+
+    // NewDbContext does not do this, since a caller may already be enlisting the context it returns,
+    // and EF throws when that is done twice.
+    TDbContext NewEnlistedDbContext(QueryTrackingBehavior? tracking = null)
+    {
+        var context = NewDbContext(tracking);
+        if (HasActiveTransaction)
+        {
+            context.Database.UseTransaction(Transaction);
+        }
+
+        return context;
+    }
+
+    // SqlTransaction.Connection is null once the transaction has been committed or rolled back
+    bool HasActiveTransaction => Transaction?.Connection is not null;
+
+    TDbContext NewDbContext(SqlConnection connection, QueryTrackingBehavior? tracking)
     {
         var builder = DefaultOptionsBuilder.Build<TDbContext>();
-        builder.UseSqlServer(Connection, sqlOptionsBuilder);
+        builder.UseSqlServer(connection, sqlOptionsBuilder);
         builder.ApplyQueryTracking(tracking);
         if (readOnly)
         {
@@ -207,34 +227,43 @@ public partial class SqlDatabase<TDbContext> :
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        // ReSharper disable ConditionIsAlwaysTrueOrFalse
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-        if (Context is not null)
+        var rolledBack = HasActiveTransaction;
+        try
         {
-            await Context.DisposeAsync();
+            // ReSharper disable ConditionIsAlwaysTrueOrFalse
+            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+            if (Context is not null)
+            {
+                await Context.DisposeAsync();
+            }
+
+            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+            if (NoTrackingContext is not null)
+            {
+                await NoTrackingContext.DisposeAsync();
+            }
+            // ReSharper restore ConditionIsAlwaysTrueOrFalse
+
+            if (Transaction != null)
+            {
+                // Rolls back. Not RollbackAsync, since that throws when the transaction has already
+                // ended, which SQL Server can also do, for example to the victim of a deadlock.
+                await Transaction.DisposeAsync();
+            }
         }
-
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-        if (NoTrackingContext is not null)
+        finally
         {
-            await NoTrackingContext.DisposeAsync();
-        }
-        // ReSharper restore ConditionIsAlwaysTrueOrFalse
+            await Connection.DisposeAsync();
 
-        if (Transaction != null)
-        {
-            await Transaction.RollbackAsync();
-            await Transaction.DisposeAsync();
-        }
-
-        await Connection.DisposeAsync();
-
-        // Runs last: for a pooled database this returns the lease, so it must not happen
-        // until the transaction is rolled back and the connection is back in the ADO.NET pool.
-        if (released != null)
-        {
-            await released();
+            // Runs last: for a pooled database this returns the lease, so it must not happen
+            // until the transaction is rolled back and the connection is back in the ADO.NET pool.
+            // Cleared first, so disposing twice does not return the lease twice.
+            var action = released;
             released = null;
+            if (action != null)
+            {
+                await action(rolledBack);
+            }
         }
     }
 

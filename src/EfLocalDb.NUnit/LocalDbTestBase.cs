@@ -72,6 +72,17 @@ public abstract partial class LocalDbTestBase<T> :
         return Reset();
     }
 
+    // Called before each combination. A [NoDb] test has nothing to reset, and can still use combinations.
+    Task ILocalDbTestBase.Reset()
+    {
+        if (isNoDb)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Reset();
+    }
+
     public async Task Reset()
     {
         ThrowIfNoDb();
@@ -102,7 +113,7 @@ public abstract partial class LocalDbTestBase<T> :
         }
         else
         {
-            Database = await sqlInstance.Build(type, null, member);
+            Database = await sqlInstance.BuildForTest(type, member);
         }
 
         Database.NoTrackingContext.DisableRecording();

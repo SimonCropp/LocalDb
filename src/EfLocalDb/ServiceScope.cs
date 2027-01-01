@@ -5,14 +5,14 @@ class ServiceScope(DbContext context, SqlConnection connection) :
 {
     public void Dispose()
     {
-        connection.Dispose();
         context.Dispose();
+        connection.Dispose();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await connection.DisposeAsync();
         await context.DisposeAsync();
+        await connection.DisposeAsync();
     }
 
     public IServiceProvider ServiceProvider => this;
