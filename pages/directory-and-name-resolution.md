@@ -59,6 +59,22 @@ var sqlInstance = new SqlInstance<TheDbContext>(
 <!-- endSnippet -->
 
 
+## AI sessions and git worktrees
+
+A LocalDB instance belongs to the user of the machine, and not to the process or the checkout that started it. Two test runs that use the same instance name share the template, and the one that starts last can rebuild that template, or replace a database, while the other is using it. Two things are therefore added to the instance name, and to the last segment of the data directory:
+
+ * A prefix of `chatbot_` when the tests are run by an AI CLI, for example Claude Code. So a person and an AI session can run the same tests at once.
+ * A suffix of `_worktree_` and eight hexadecimal characters when the tests are run from a [linked git worktree](https://git-scm.com/docs/git-worktree). The characters are a hash of the path of the worktree, so each worktree has instances of its own, and the same tests can be run in several worktrees at once.
+
+For example, `MyDbContext` becomes `chatbot_MyDbContext_worktree_1A2B3C4D` when run by an AI CLI in a linked worktree. Both apply to a name and a directory that are passed explicitly, as well as to those that are derived.
+
+A worktree is found by looking for `.git` in the directory the test assembly is run from (`AppContext.BaseDirectory`), and then in each of its parents. Names are left as they are in the main checkout of a repository, in a submodule of it, on a build server that clones the repository, and where the output directory is outside the worktree. Two full clones of one repository also use the same names. To run the tests of two clones at once, give each a name of its own.
+
+An instance that a deleted worktree leaves behind is purged in the same way as any other.
+
+To use an instance from outside the tests, for example to connect to it from SQL Server Management Studio, take its name from `SqlInstance.ServerName`. In a snapshot, remove what was added so that the snapshot is the same everywhere. The [module initializer of the NUnit example](/pages/ef-nunit-usage.md#initialize) shows how with [Verify](https://github.com/VerifyTests/Verify).
+
+
 ## The LocalDB instance directory
 
 As well as the data directory above, LocalDB keeps a directory of its own for each instance at `%LocalAppData%\Microsoft\Microsoft SQL Server Local DB\Instances\InstanceName`. It holds the system databases (`master`, `model`, `msdb` and `tempdb`), the error logs, and the extended event files.
