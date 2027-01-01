@@ -71,7 +71,7 @@ public partial class SqlInstance :
         }
 
         Ensure.NotNullOrWhiteSpace(name);
-        name = AiCliDetector.PrefixIfDetected(name);
+        name = InstanceNaming.Name(name);
 
         if (directory == null)
         {
@@ -80,7 +80,7 @@ public partial class SqlInstance :
         else
         {
             Ensure.NotWhiteSpace(directory);
-            directory = AiCliDetector.PrefixDirectoryIfDetected(directory);
+            directory = InstanceNaming.Directory(directory);
         }
 
         DirectoryCleaner.CleanInstance(directory);

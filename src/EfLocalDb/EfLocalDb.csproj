@@ -35,6 +35,8 @@
     <Compile Include="..\LocalDb\Wrapper.cs" />
     <Compile Include="..\LocalDb\State.cs" />
     <Compile Include="..\LocalDb\AiCliDetector.cs" />
+    <Compile Include="..\LocalDb\WorktreeDetector.cs" />
+    <Compile Include="..\LocalDb\InstanceNaming.cs" />
 
     <PackageReference Include="MethodTimer.Fody" PrivateAssets="All" />
     <PackageReference Include="ConfigureAwait.Fody" PrivateAssets="All" />

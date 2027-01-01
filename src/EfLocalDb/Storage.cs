@@ -63,8 +63,8 @@ public struct Storage
     {
         Ensure.NotNullOrWhiteSpace(directory);
         Ensure.NotNullOrWhiteSpace(name);
-        Name = AiCliDetector.PrefixIfDetected(name);
-        Directory = AiCliDetector.PrefixDirectoryIfDetected(directory);
+        Name = InstanceNaming.Name(name);
+        Directory = InstanceNaming.Directory(directory);
     }
 
     /// <summary>

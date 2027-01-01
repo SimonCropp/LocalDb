@@ -83,6 +83,8 @@ public class Employee
 <!-- snippet: EfLocalDb.TUnit.Tests/ModuleInitializer.cs -->
 <a id='snippet-EfLocalDb.TUnit.Tests/ModuleInitializer.cs'></a>
 ```cs
+using System.Text.RegularExpressions;
+
 public static class ModuleInitializer
 {
     [ModuleInitializer]
@@ -95,13 +97,15 @@ public static class ModuleInitializer
         // running under an AI CLI (e.g. Claude Code). Scrub it so snapshots that capture the
         // instance name / DataSource are stable regardless of environment. No-op otherwise.
         VerifierSettings.ScrubReplace("chatbot_", "");
+        // A suffix is appended to that name when running in a linked git worktree.
+        VerifierSettings.ScrubLinesWithReplace(_ => Regex.Replace(_, "_worktree_[0-9A-F]{8}", ""));
         LocalDbLogging.EnableVerbose();
         LocalDbSettings.ConnectionBuilder(_ => _.ConnectTimeout = 300);
         LocalDbTestBase<TheDbContext>.Initialize();
     }
 }
 ```
-<sup><a href='/src/EfLocalDb.TUnit.Tests/ModuleInitializer.cs#L1-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-EfLocalDb.TUnit.Tests/ModuleInitializer.cs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/EfLocalDb.TUnit.Tests/ModuleInitializer.cs#L1-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-EfLocalDb.TUnit.Tests/ModuleInitializer.cs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 When running with `--report-trx`, call `Initialize` from assembly setup instead. See [--report-trx and module initializers](/pages/report-trx.md).

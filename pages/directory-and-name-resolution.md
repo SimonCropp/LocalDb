@@ -59,6 +59,22 @@ var sqlInstance = new SqlInstance<TheDbContext>(
 <!-- endSnippet -->
 
 
+## AI sessions and git worktrees
+
+A LocalDB instance belongs to the user of the machine, and not to the process or the checkout that started it. Two test runs that use the same instance name share the template, and the one that starts last can rebuild that template, or replace a database, while the other is using it. Two things are therefore added to the instance name, and to the last segment of the data directory:
+
+ * A prefix of `chatbot_` when the tests are run by an AI CLI, for example Claude Code. So a person and an AI session can run the same tests at once.
+ * A suffix of `_worktree_` and eight hexadecimal characters when the tests are run from a [linked git worktree](https://git-scm.com/docs/git-worktree). The characters are a hash of the path of the worktree, so each worktree has instances of its own, and the same tests can be run in several worktrees at once.
+
+For example, `MyDbContext` becomes `chatbot_MyDbContext_worktree_1A2B3C4D` when run by an AI CLI in a linked worktree. Both apply to a name and a directory that are passed explicitly, as well as to those that are derived.
+
+A worktree is found by looking for `.git` in the directory the test assembly is run from (`AppContext.BaseDirectory`), and then in each of its parents. Names are left as they are in the main checkout of a repository, in a submodule of it, on a build server that clones the repository, and where the output directory is outside the worktree. Two full clones of one repository also use the same names. To run the tests of two clones at once, give each a name of its own.
+
+An instance that a deleted worktree leaves behind is purged in the same way as any other.
+
+To use an instance from outside the tests, for example to connect to it from SQL Server Management Studio, take its name from `SqlInstance.ServerName`. In a snapshot, remove what was added so that the snapshot is the same everywhere. The [module initializer of the NUnit example](/pages/ef-nunit-usage.md#initialize) shows how with [Verify](https://github.com/VerifyTests/Verify).
+
+
 ## The LocalDB instance directory
 
 As well as the data directory above, LocalDB keeps a directory of its own for each instance at `%LocalAppData%\Microsoft\Microsoft SQL Server Local DB\Instances\InstanceName`. It holds the system databases (`master`, `model`, `msdb` and `tempdb`), the error logs, and the extended event files.
@@ -134,6 +150,133 @@ Self hosted agents are worth excluding, as part of provisioning the machine rath
     -dataRoot 'C:\Users\svc-agent\AppData\Local\Temp\LocalDb' `
     -instanceRoot 'C:\Users\svc-agent\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances'
 ```
+
+
+## Disks with sectors over 4 KB
+
+SQL Server supports disks with a physical sector size of 512 bytes or 4 KB, and [no released version supports more](https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size). Some NVMe disks report 8 KB or more. On one of those, LocalDB fails to start, or fails to create or open a database, with one of:
+
+ * Error 5178: `Cannot use file ... because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192`.
+ * Error 5179: `Cannot use file ..., because it is on a volume with sector size 8192`.
+ * Error 5173, after `There have been 256 misaligned log IOs which required falling back to synchronous IO`.
+ * Error 945 on `mssqlsystemresource`, when only the LocalDB install directory is on such a disk.
+
+To confirm, run `fsutil fsinfo sectorinfo C:` from an elevated prompt, and take the larger of `PhysicalBytesPerSectorForAtomicity` and `PhysicalBytesPerSectorForPerformance`.
+
+On a machine that can be restarted, use the registry value that Microsoft's article above describes.
+
+
+### On GitHub hosted runners
+
+Some hosted Windows runners have a `C:` drive that reports 8 KB. Most report 4 KB, so the same build can fail on one run and pass on the next. [The problem is reported](https://github.com/actions/runner-images/issues/15621) for the `windows-2022` image.
+
+The registry value takes effect after a restart, which a job cannot do to its own runner. Instead, put the files on a virtual disk, which reports 4 KB whatever disk it is stored on. Four directories have to move, since SQL Server checks the disk of every file it opens:
+
+ * The LocalDB install directory.
+ * The [instance directory](#the-localdb-instance-directory).
+ * The data directory.
+ * The temp directory, if any test creates or attaches a database there.
+
+The script below moves all four. Save it in the repository, and run it in a step before the first one that uses LocalDB:
+
+```yml
+- name: Put LocalDB files on a 4 KB sector volume
+  shell: pwsh
+  run: ./Move-LocalDb-To-4KB-Volume.ps1
+```
+
+The steps after it get the data and temp directories from the `LocalDBData`, `TEMP` and `TMP` environment variables, so a step that sets one of those itself moves that directory back. The [build of this repository](/.github/workflows/build.yml) runs the same script.
+
+<!-- snippet: Move-LocalDb-To-4KB-Volume.ps1 -->
+<a id='snippet-Move-LocalDb-To-4KB-Volume.ps1'></a>
+```ps1
+# Puts every file LocalDB opens on a volume with a physical sector size of 4 KB, the largest
+# SQL Server supports. For a GitHub Actions job on a hosted Windows runner, before LocalDB is used.
+#
+# The volume is on a VHDX, whose physical sector size is 4 KB whatever the disk under it reports.
+# It gets:
+#  * the LocalDB install folder, which holds mssqlsystemresource next to sqlservr.exe. A volume is
+#    mounted at that folder, so the paths LocalDB has registered stay the same.
+#  * the instance folder (master, msdb, tempdb, error logs), through a junction, since LocalDB
+#    derives it from LOCALAPPDATA.
+#  * the data folder, through LocalDBData.
+#  * the temp folder, through TEMP and TMP, for the databases tests put there themselves.
+$ErrorActionPreference = 'Stop'
+
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    throw 'This moves the LocalDB install and every instance, and is only for a GitHub Actions job.'
+}
+
+# C: holds Program Files, LOCALAPPDATA and TEMP, where these files would otherwise be
+fsutil fsinfo sectorinfo C:
+
+# The newest installed version, which is the one the LocalDb package uses
+$versions = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server Local DB\Installed Versions'
+$latest = Get-ChildItem $versions |
+    Sort-Object { [version] $_.PSChildName } |
+    Select-Object -Last 1
+$install = Split-Path (Split-Path $latest.GetValue('InstanceAPIPath'))
+"LocalDB $($latest.PSChildName) is installed in $install"
+
+# Nothing may hold LocalDB files while they move
+Get-Process sqlservr -ErrorAction SilentlyContinue |
+    Stop-Process -Force -PassThru |
+    Wait-Process
+
+# A volume can only be mounted at an empty folder, so the install moves aside first
+$original = "$install.original"
+Move-Item $install $original
+New-Item -ItemType Directory $install | Out-Null
+
+$vhd = Join-Path $env:RUNNER_TEMP 'localdb.vhdx'
+$script = Join-Path $env:RUNNER_TEMP 'localdb-diskpart.txt'
+Set-Content $script @(
+    "create vdisk file=`"$vhd`" maximum=20480 type=expandable",
+    "select vdisk file=`"$vhd`"",
+    'attach vdisk',
+    'create partition primary size=1024',
+    'format fs=ntfs quick label=LocalDbInstall',
+    'assign letter=K',
+    "assign mount=`"$install`"",
+    'create partition primary',
+    'format fs=ntfs quick label=LocalDb',
+    'assign letter=L'
+)
+diskpart /s $script
+if ($LASTEXITCODE -ne 0) { throw "diskpart failed: $LASTEXITCODE" }
+fsutil fsinfo sectorinfo K:
+fsutil fsinfo sectorinfo L:
+
+# A new volume's root only grants non-admin tokens limited rights. sqlservr runs with one, and
+# needs to read the install (as Program Files lets Users) and write the instance and data files
+# (it fails to open master.mdf with OS error 5 otherwise)
+icacls K:\ /grant '*S-1-5-32-545:(OI)(CI)RX'
+if ($LASTEXITCODE -ne 0) { throw "icacls failed: $LASTEXITCODE" }
+icacls L:\ /grant '*S-1-1-0:(OI)(CI)F'
+if ($LASTEXITCODE -ne 0) { throw "icacls failed: $LASTEXITCODE" }
+
+Copy-Item (Join-Path $original '*') $install -Recurse
+# Had the mount not taken, the copy would have landed back on C:
+if (-not (Test-Path 'K:\Binn\sqlservr.exe')) {
+    throw 'The LocalDB install is not on the VHDX'
+}
+
+$instances = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances'
+$target = 'L:\Instances'
+New-Item -ItemType Directory -Force $target | Out-Null
+if (Test-Path $instances) {
+    Copy-Item (Join-Path $instances '*') $target -Recurse -Force
+    Remove-Item $instances -Recurse -Force
+}
+New-Item -ItemType Directory -Force (Split-Path $instances) | Out-Null
+New-Item -ItemType Junction -Path $instances -Target $target | Out-Null
+
+# For the steps after this one. .NET reads TMP before TEMP
+New-Item -ItemType Directory -Force 'L:\LocalDb', 'L:\Temp' | Out-Null
+'LocalDBData=L:\LocalDb', 'TEMP=L:\Temp', 'TMP=L:\Temp' >> $env:GITHUB_ENV
+```
+<sup><a href='/src/StartUpScript/Move-LocalDb-To-4KB-Volume.ps1#L1-L84' title='Snippet source file'>snippet source</a> | <a href='#snippet-Move-LocalDb-To-4KB-Volume.ps1' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 
 ## Building using Azure machines

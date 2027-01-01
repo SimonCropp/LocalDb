@@ -4,10 +4,26 @@
 // via `new Storage(name, directory)`. The prefixing is centralised in the Storage
 // constructor + AiCliDetector helpers, so all entry points pick it up. See commit 2cafc032.
 
+// The prefix is static, so an instance another fixture starts meanwhile would be named with it
 [TestFixture]
+[NonParallelizable]
 public class AiCliDetectorPrefixTests
 {
     class FakeContext;
+
+    string? worktreeSuffix;
+
+    // the names asserted here are those of a main checkout, wherever these tests are run
+    [SetUp]
+    public void SetUp()
+    {
+        worktreeSuffix = WorktreeDetector.Suffix;
+        WorktreeDetector.Suffix = null;
+    }
+
+    [TearDown]
+    public void TearDown() =>
+        WorktreeDetector.Suffix = worktreeSuffix;
 
     [Test]
     public void FromSuffix_PrefixesNameAndDirectory_WhenAiDetected()

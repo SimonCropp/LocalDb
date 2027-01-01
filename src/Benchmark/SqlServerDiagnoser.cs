@@ -5,9 +5,10 @@ public class SqlServerDiagnoser : IDiagnoser
     // child process in the default OutOfProcess toolchain. Static state set in the child is invisible
     // here, so the connection string must be self-contained. The LocalDB named instance is per-user
     // so any process under the same user can connect once the benchmark has started it.
-    // AiCliDetector runs in both host and child (env inherited), so both compute the same prefix.
+    // AiCliDetector runs in both host and child (env inherited), so both compute the same prefix. Both are also
+    // in the output directory of the one checkout, so WorktreeDetector gives them the same suffix.
     static readonly string connectionString =
-        $"Data Source=(LocalDb)\\{(AiCliDetector.Detected ? "chatbot_Benchmark" : "Benchmark")};Initial Catalog=master;Pooling=false";
+        $"Data Source=(LocalDb)\\{InstanceNaming.Name("Benchmark")};Initial Catalog=master;Pooling=false";
 
     readonly List<SqlServerMetrics> metrics = [];
     readonly List<string> failures = [];
