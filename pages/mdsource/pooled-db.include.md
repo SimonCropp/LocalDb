@@ -6,6 +6,8 @@ Two costs disappear. The per-test file copy and attach is gone, and — usually 
 
 Pool size is `LocalDbSettings.PoolSize`, configurable via the `LocalDBPoolSize` environment variable and defaulting to `Environment.ProcessorCount`. It bounds how many pooled tests run concurrently, since a database is leased to one test at a time. Set it to `1` to serialise pooled tests onto a single database.
 
+If the transaction ends before the test does, the database is created again from the template before another test leases it. This happens when the test commits or rolls back, when a stored procedure rolls back in its catch block, and when SQL Server picks the test as the victim of a deadlock. It costs the same as a database per test.
+
 Not suited to every test:
 
  * Tests that need their changes committed, or that assert on state outside their own transaction.

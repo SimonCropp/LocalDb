@@ -71,12 +71,23 @@ public abstract partial class LocalDbTestBase<T> :
         return Reset();
     }
 
+    // Called before each combination. A [NoDb] test has nothing to reset, and can still use combinations.
+    Task ILocalDbTestBase.Reset()
+    {
+        if (isNoDb)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Reset();
+    }
+
     public async Task Reset()
     {
         ThrowIfNoDb();
         phase = Phase.Arrange;
         var type = GetType().FullName!;
-        var member = TestContext.TestName;
+        var member = GetMemberName();
         // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
         if(Database != null)
         {
@@ -100,7 +111,7 @@ public abstract partial class LocalDbTestBase<T> :
         }
         else
         {
-            Database = await sqlInstance.Build(type, null, member);
+            Database = await sqlInstance.BuildForTest(type, member);
         }
 
         Database.NoTrackingContext.DisableRecording();
@@ -250,6 +261,21 @@ public abstract partial class LocalDbTestBase<T> :
 
             return value;
         }
+    }
+
+    string GetMemberName()
+    {
+        var method = TestContext.TestName!;
+        var arguments = TestContext.TestData;
+        if (arguments == null || arguments.Length == 0)
+        {
+            return method;
+        }
+
+        var args = string.Join(
+            ' ',
+            arguments.Select(VerifierSettings.GetNameForParameter));
+        return $"{method}_{args}";
     }
 
     [TestCleanup]

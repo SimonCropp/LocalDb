@@ -2,30 +2,36 @@
 {
     public static string GetCreateOrMakeOnlineCommand(string name, string dataFile, string logFile)
     {
+        var identifier = EscapeIdentifier(name);
         var createCommand = $"""
-                             create database [{name}] on
+                             create database [{identifier}] on
                              (
-                                 name = [{name}],
-                                 filename = '{dataFile}'
+                                 name = [{identifier}],
+                                 filename = '{EscapeLiteral(dataFile)}'
                              ),
                              (
-                                 filename = '{logFile}'
+                                 filename = '{EscapeLiteral(logFile)}'
                              )
                              for attach;
                              """;
 
         return $"""
-                if db_id(N'{name}') is null
+                if db_id(N'{EscapeLiteral(name)}') is null
                     begin
                 {createCommand}
                     end;
                 else
                     begin
-                        alter database [{name}] set online;
+                        alter database [{identifier}] set online;
                     end;
-                alter database [{name}] set read_write;
+                alter database [{identifier}] set read_write;
                 """;
     }
+
+    // A name can come from the arguments of a test, so can contain any character that is valid in a file name
+    static string EscapeIdentifier(string value) => value.Replace("]", "]]");
+
+    static string EscapeLiteral(string value) => value.Replace("'", "''");
 
     public static string GetAttachTemplateCommand(string dataFile, string logFile) =>
         $"""
@@ -171,13 +177,13 @@
 
     public static string BuildDeleteDbCommand(string dbName) =>
         $"""
-         alter database [{dbName}] set single_user with rollback immediate;
-         drop database [{dbName}];
+         alter database [{EscapeIdentifier(dbName)}] set single_user with rollback immediate;
+         drop database [{EscapeIdentifier(dbName)}];
          """;
 
     public static string GetTakeDbsOfflineCommand(string name) =>
         $"""
-         if db_id(N'{name}') is not null
-           alter database [{name}] set offline with rollback immediate;
+         if db_id(N'{EscapeLiteral(name)}') is not null
+           alter database [{EscapeIdentifier(name)}] set offline with rollback immediate;
          """;
 }

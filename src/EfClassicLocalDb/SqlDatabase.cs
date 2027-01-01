@@ -87,15 +87,22 @@ public partial class SqlDatabase<TDbContext> :
     /// </summary>
     public static implicit operator SqlConnection(SqlDatabase<TDbContext> instance) => instance.Connection;
 
-    internal Task Start()
+    internal async Task Start()
     {
-        Context = NewDbContext();
-        if (data is not null)
+        try
         {
-            return AddData(data);
+            Context = NewDbContext();
+            if (data is not null)
+            {
+                await AddData(data);
+            }
         }
-
-        return Task.CompletedTask;
+        catch
+        {
+            // The caller never gets this instance, so can not dispose it
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>

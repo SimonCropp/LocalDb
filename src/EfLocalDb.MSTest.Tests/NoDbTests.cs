@@ -31,6 +31,22 @@ public class NoDbTests :
         await Assert.ThrowsExactlyAsync<Exception>(Reset);
 
     [TestMethod]
+    [NoDb]
+    public Task Combinations()
+    {
+        string[] inputs = ["a", "bb"];
+        return Combination()
+            .Verify(_ => _.Length, inputs)
+            .Snapshot(
+                """
+                {
+                  a : 1,
+                  bb: 2
+                }
+                """);
+    }
+
+    [TestMethod]
     public void UnmarkedMethodHasDatabase() =>
         Assert.IsNotNull(Database);
 }

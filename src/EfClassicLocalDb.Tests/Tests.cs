@@ -1,4 +1,6 @@
-﻿[TestFixture]
+﻿using System.Data;
+
+[TestFixture]
 public class Tests
 {
     static SqlInstance<TestDbContext> instance;
@@ -51,6 +53,36 @@ public class Tests
                 AreNotEqual(item, nested);
             }
         }
+    }
+
+    [Test]
+    public async Task ServiceScopeContextUsesConnectionOfScope()
+    {
+        using var database = await instance.Build();
+        SqlConnection connection;
+        using (var scope = database.CreateScope())
+        {
+            connection = scope.ServiceProvider.GetRequiredService<SqlConnection>();
+            var context = scope.ServiceProvider.GetRequiredService<TestDbContext>();
+            AreSame(connection, context.Database.Connection);
+            AreNotSame(database.Connection, connection);
+        }
+
+        AreEqual(ConnectionState.Closed, connection.State);
+        AreEqual(ConnectionState.Open, database.Connection.State);
+    }
+
+    [Test]
+    public async Task FailedSeedClosesConnection()
+    {
+        await ThrowsAsync<InvalidOperationException>(
+            () => instance.Build("FailedSeed", ["not an entity"]));
+
+        using var connection = new SqlConnection(instance.MasterConnectionString);
+        await connection.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = "select count(*) from sys.dm_exec_sessions where database_id = db_id('FailedSeed') and is_user_process = 1";
+        AreEqual(0, (int) (await command.ExecuteScalarAsync())!);
     }
 
     [Test]

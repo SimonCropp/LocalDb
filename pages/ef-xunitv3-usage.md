@@ -695,6 +695,8 @@ Two costs disappear. The per-test file copy and attach is gone, and — usually 
 
 Pool size is `LocalDbSettings.PoolSize`, configurable via the `LocalDBPoolSize` environment variable and defaulting to `Environment.ProcessorCount`. It bounds how many pooled tests run concurrently, since a database is leased to one test at a time. Set it to `1` to serialise pooled tests onto a single database.
 
+If the transaction ends before the test does, the database is created again from the template before another test leases it. This happens when the test commits or rolls back, when a stored procedure rolls back in its catch block, and when SQL Server picks the test as the victim of a deadlock. It costs the same as a database per test.
+
 Not suited to every test:
 
  * Tests that need their changes committed, or that assert on state outside their own transaction.
@@ -779,7 +781,7 @@ Mark a test method with `[NoDb]` when it does not touch the database, for exampl
 
 A test without any attribute gets a new database per test, which is the most expensive mode. So a database-free test in a `LocalDbTestBase` class should be marked `[NoDb]` rather than left unmarked.
 
-In a `[NoDb]` test `Database` and `ArrangeData` are null, so code under test that takes a context it never uses can still be constructed with `ArrangeData`. Accessing `ActData` or `AssertData`, or calling `Reset`, throws.
+In a `[NoDb]` test `Database` and `ArrangeData` are null, so code under test that takes a context it never uses can still be constructed with `ArrangeData`. Accessing `ActData` or `AssertData`, or calling `Reset`, throws. [Combinations](https://github.com/VerifyTests/Verify#combinations) can be used, with nothing to reset between them.
 
 In a database test, recording resumes on the first access of `ActData`. A `[NoDb]` test has no `ActData`, so recording is resumed when the test starts. Other recorded activity, such as NServiceBus messages sent by the code under test, still appears in the snapshot.
 

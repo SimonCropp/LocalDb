@@ -45,8 +45,16 @@ public partial class SqlDatabase<TDbContext> :
     public IServiceScope CreateScope()
     {
         var connection = new SqlConnection(ConnectionString);
-        connection.Open();
-        return new ServiceScope(NewDbContext(), connection);
+        try
+        {
+            connection.Open();
+            return new ServiceScope(constructInstance(connection), connection);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

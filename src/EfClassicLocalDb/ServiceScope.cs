@@ -8,8 +8,8 @@ class ServiceScope(DbContext context, SqlConnection connection) :
 
     public void Dispose()
     {
-        connection.Dispose();
         context.Dispose();
+        connection.Dispose();
     }
 
     public IServiceProvider ServiceProvider => this;

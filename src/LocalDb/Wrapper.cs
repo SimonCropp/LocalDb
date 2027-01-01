@@ -14,6 +14,7 @@ class Wrapper : IDisposable
     ConcurrentQueue<string> poolAvailable = new();
     bool poolCreated;
     Task? poolFill;
+    Func<SqlConnection, Task>? poolInitialize;
     volatile Exception? poolFillException;
     public readonly string MasterConnectionString;
     string instance;
@@ -197,8 +198,17 @@ class Wrapper : IDisposable
         // test, so returning the connection to the ADO.NET pool avoids a physical reconnect
         // every time. auto_close is turned off when the pool is built, so the database itself
         // also stays up between leases.
-        var connection = await OpenExistingDatabase(name, pool: true);
-        return (connection, name);
+        try
+        {
+            var connection = await OpenExistingDatabase(name, pool: true);
+            return (connection, name);
+        }
+        catch
+        {
+            // The caller has no name to release, so the lease would never be returned
+            ReleasePooled(name);
+            throw;
+        }
     }
 
     /// <summary>
@@ -206,8 +216,34 @@ class Wrapper : IDisposable
     /// </summary>
     public void ReleasePooled(string name)
     {
+        // Enqueue before releasing, so a waiter woken by the release always finds a database.
         poolAvailable.Enqueue(name);
         poolLease!.Release();
+    }
+
+    /// <summary>
+    /// Returns a database leased by <see cref="OpenPooledDatabase" /> to the pool, after creating it
+    /// again from the template. For when what was written to it may not have been rolled back.
+    /// </summary>
+    public async Task ReplacePooled(string name)
+    {
+        try
+        {
+            // The ADO.NET pool keeps a connection to this database open. Left there, SQL Server takes
+            // 3 seconds to take the database offline, and the next lease is given a closed connection.
+            using (var connection = new SqlConnection(LocalDbSettings.BuildConnectionString(instance, name, true)))
+            {
+                SqlConnection.ClearPool(connection);
+            }
+
+            await CreatePooled(name);
+        }
+        finally
+        {
+            // Also on failure. Opening it then fails, where a missing database would leave
+            // later leases waiting forever.
+            ReleasePooled(name);
+        }
     }
 
     async Task CreatePool(Func<SqlConnection, Task>? initialize)
@@ -218,6 +254,8 @@ class Wrapper : IDisposable
         // first pooled test, with nothing naming PoolSize as the cause.
         Guard.AgainstZeroPoolSize(size);
 
+        poolInitialize = initialize;
+
         // Starts empty and gains a permit as each database lands, rather than starting full.
         // That is what lets a lease be served off the databases that exist so far, instead of
         // every lease waiting for the whole pool.
@@ -227,12 +265,12 @@ class Wrapper : IDisposable
         // attach rather than PoolSize of them. The rest fill in on a background task while
         // that test runs, and a test needing more concurrency than is built yet simply waits
         // on poolLease until the next database lands.
-        await AddPooled(1, initialize);
+        await AddPooled(1);
 
-        poolFill = Task.Run(() => FillPool(size, initialize));
+        poolFill = Task.Run(() => FillPool(size));
     }
 
-    async Task FillPool(ushort size, Func<SqlConnection, Task>? initialize)
+    async Task FillPool(ushort size)
     {
         var index = 2;
         try
@@ -241,7 +279,7 @@ class Wrapper : IDisposable
             // file copies would compete with them for the same disk.
             for (; index <= size; index++)
             {
-                await AddPooled(index, initialize);
+                await AddPooled(index);
             }
         }
         catch (Exception exception)
@@ -259,9 +297,15 @@ class Wrapper : IDisposable
         LocalDbLogging.LogIfVerbose($"Created pool of {size} databases");
     }
 
-    async Task AddPooled(int index, Func<SqlConnection, Task>? initialize)
+    async Task AddPooled(int index)
     {
         var name = $"Pooled{index}";
+        await CreatePooled(name);
+        ReleasePooled(name);
+    }
+
+    async Task CreatePooled(string name)
+    {
         var connection = await CreateDatabaseFromTemplate(name);
         try
         {
@@ -271,9 +315,9 @@ class Wrapper : IDisposable
             // of the run, so that cycle would recur constantly.
             await connection.ExecuteCommandAsync($"alter database [{name}] set auto_close off;");
 
-            if (initialize != null)
+            if (poolInitialize != null)
             {
-                await initialize(connection);
+                await poolInitialize(connection);
             }
         }
         finally
@@ -286,10 +330,6 @@ class Wrapper : IDisposable
             connection.Dispose();
 #endif
         }
-
-        // Enqueue before releasing, so a waiter woken by the release always finds a database.
-        poolAvailable.Enqueue(name);
-        poolLease!.Release();
     }
 
     void ThrowIfPoolFillFailed()
@@ -319,27 +359,33 @@ class Wrapper : IDisposable
                 {
                     var initConnection = await CreateDatabaseFromTemplate("Shared");
 
-                    // Attach resets auto_close to the model default (on), under which the database
-                    // cleanly shuts down whenever its last connection closes and the next
-                    // connection pays a full database startup. Shared-database connections are
-                    // opened with pooling disabled and tests using it need not overlap, so that
-                    // close/reopen cycle recurs for the lifetime of the run. Benchmark
-                    // (AutoCloseBenchmarks): open-query-close cycles are ~6x faster with
-                    // auto_close off. Per-test databases are left as-is: they hold a single
-                    // connection for their whole life (never reopen), and auto_close lets the
-                    // instance release their memory once disposed.
-                    await initConnection.ExecuteCommandAsync("alter database [Shared] set auto_close off;");
-
-                    if (initialize != null)
+                    try
                     {
-                        await initialize(initConnection);
+                        // Attach resets auto_close to the model default (on), under which the database
+                        // cleanly shuts down whenever its last connection closes and the next
+                        // connection pays a full database startup. Shared-database connections are
+                        // opened with pooling disabled and tests using it need not overlap, so that
+                        // close/reopen cycle recurs for the lifetime of the run. Benchmark
+                        // (AutoCloseBenchmarks): open-query-close cycles are ~6x faster with
+                        // auto_close off. Per-test databases are left as-is: they hold a single
+                        // connection for their whole life (never reopen), and auto_close lets the
+                        // instance release their memory once disposed.
+                        await initConnection.ExecuteCommandAsync("alter database [Shared] set auto_close off;");
+
+                        if (initialize != null)
+                        {
+                            await initialize(initConnection);
+                        }
+                    }
+                    finally
+                    {
+#if NET5_0_OR_GREATER
+                        await initConnection.DisposeAsync();
+#else
+                        initConnection.Dispose();
+#endif
                     }
 
-#if NET5_0_OR_GREATER
-                    await initConnection.DisposeAsync();
-#else
-                    initConnection.Dispose();
-#endif
                     Volatile.Write(ref sharedCreated, true);
                 }
             }
