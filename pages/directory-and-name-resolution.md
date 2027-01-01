@@ -152,6 +152,133 @@ Self hosted agents are worth excluding, as part of provisioning the machine rath
 ```
 
 
+## Disks with sectors over 4 KB
+
+SQL Server supports disks with a physical sector size of 512 bytes or 4 KB, and [no released version supports more](https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size). Some NVMe disks report 8 KB or more. On one of those, LocalDB fails to start, or fails to create or open a database, with one of:
+
+ * Error 5178: `Cannot use file ... because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192`.
+ * Error 5179: `Cannot use file ..., because it is on a volume with sector size 8192`.
+ * Error 5173, after `There have been 256 misaligned log IOs which required falling back to synchronous IO`.
+ * Error 945 on `mssqlsystemresource`, when only the LocalDB install directory is on such a disk.
+
+To confirm, run `fsutil fsinfo sectorinfo C:` from an elevated prompt, and take the larger of `PhysicalBytesPerSectorForAtomicity` and `PhysicalBytesPerSectorForPerformance`.
+
+On a machine that can be restarted, use the registry value that Microsoft's article above describes.
+
+
+### On GitHub hosted runners
+
+Some hosted Windows runners have a `C:` drive that reports 8 KB. Most report 4 KB, so the same build can fail on one run and pass on the next. [The problem is reported](https://github.com/actions/runner-images/issues/15621) for the `windows-2022` image.
+
+The registry value takes effect after a restart, which a job cannot do to its own runner. Instead, put the files on a virtual disk, which reports 4 KB whatever disk it is stored on. Four directories have to move, since SQL Server checks the disk of every file it opens:
+
+ * The LocalDB install directory.
+ * The [instance directory](#the-localdb-instance-directory).
+ * The data directory.
+ * The temp directory, if any test creates or attaches a database there.
+
+The script below moves all four. Save it in the repository, and run it in a step before the first one that uses LocalDB:
+
+```yml
+- name: Put LocalDB files on a 4 KB sector volume
+  shell: pwsh
+  run: ./Move-LocalDb-To-4KB-Volume.ps1
+```
+
+The steps after it get the data and temp directories from the `LocalDBData`, `TEMP` and `TMP` environment variables, so a step that sets one of those itself moves that directory back. The [build of this repository](/.github/workflows/build.yml) runs the same script.
+
+<!-- snippet: Move-LocalDb-To-4KB-Volume.ps1 -->
+<a id='snippet-Move-LocalDb-To-4KB-Volume.ps1'></a>
+```ps1
+# Puts every file LocalDB opens on a volume with a physical sector size of 4 KB, the largest
+# SQL Server supports. For a GitHub Actions job on a hosted Windows runner, before LocalDB is used.
+#
+# The volume is on a VHDX, whose physical sector size is 4 KB whatever the disk under it reports.
+# It gets:
+#  * the LocalDB install folder, which holds mssqlsystemresource next to sqlservr.exe. A volume is
+#    mounted at that folder, so the paths LocalDB has registered stay the same.
+#  * the instance folder (master, msdb, tempdb, error logs), through a junction, since LocalDB
+#    derives it from LOCALAPPDATA.
+#  * the data folder, through LocalDBData.
+#  * the temp folder, through TEMP and TMP, for the databases tests put there themselves.
+$ErrorActionPreference = 'Stop'
+
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    throw 'This moves the LocalDB install and every instance, and is only for a GitHub Actions job.'
+}
+
+# C: holds Program Files, LOCALAPPDATA and TEMP, where these files would otherwise be
+fsutil fsinfo sectorinfo C:
+
+# The newest installed version, which is the one the LocalDb package uses
+$versions = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server Local DB\Installed Versions'
+$latest = Get-ChildItem $versions |
+    Sort-Object { [version] $_.PSChildName } |
+    Select-Object -Last 1
+$install = Split-Path (Split-Path $latest.GetValue('InstanceAPIPath'))
+"LocalDB $($latest.PSChildName) is installed in $install"
+
+# Nothing may hold LocalDB files while they move
+Get-Process sqlservr -ErrorAction SilentlyContinue |
+    Stop-Process -Force -PassThru |
+    Wait-Process
+
+# A volume can only be mounted at an empty folder, so the install moves aside first
+$original = "$install.original"
+Move-Item $install $original
+New-Item -ItemType Directory $install | Out-Null
+
+$vhd = Join-Path $env:RUNNER_TEMP 'localdb.vhdx'
+$script = Join-Path $env:RUNNER_TEMP 'localdb-diskpart.txt'
+Set-Content $script @(
+    "create vdisk file=`"$vhd`" maximum=20480 type=expandable",
+    "select vdisk file=`"$vhd`"",
+    'attach vdisk',
+    'create partition primary size=1024',
+    'format fs=ntfs quick label=LocalDbInstall',
+    'assign letter=K',
+    "assign mount=`"$install`"",
+    'create partition primary',
+    'format fs=ntfs quick label=LocalDb',
+    'assign letter=L'
+)
+diskpart /s $script
+if ($LASTEXITCODE -ne 0) { throw "diskpart failed: $LASTEXITCODE" }
+fsutil fsinfo sectorinfo K:
+fsutil fsinfo sectorinfo L:
+
+# A new volume's root only grants non-admin tokens limited rights. sqlservr runs with one, and
+# needs to read the install (as Program Files lets Users) and write the instance and data files
+# (it fails to open master.mdf with OS error 5 otherwise)
+icacls K:\ /grant '*S-1-5-32-545:(OI)(CI)RX'
+if ($LASTEXITCODE -ne 0) { throw "icacls failed: $LASTEXITCODE" }
+icacls L:\ /grant '*S-1-1-0:(OI)(CI)F'
+if ($LASTEXITCODE -ne 0) { throw "icacls failed: $LASTEXITCODE" }
+
+Copy-Item (Join-Path $original '*') $install -Recurse
+# Had the mount not taken, the copy would have landed back on C:
+if (-not (Test-Path 'K:\Binn\sqlservr.exe')) {
+    throw 'The LocalDB install is not on the VHDX'
+}
+
+$instances = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances'
+$target = 'L:\Instances'
+New-Item -ItemType Directory -Force $target | Out-Null
+if (Test-Path $instances) {
+    Copy-Item (Join-Path $instances '*') $target -Recurse -Force
+    Remove-Item $instances -Recurse -Force
+}
+New-Item -ItemType Directory -Force (Split-Path $instances) | Out-Null
+New-Item -ItemType Junction -Path $instances -Target $target | Out-Null
+
+# For the steps after this one. .NET reads TMP before TEMP
+New-Item -ItemType Directory -Force 'L:\LocalDb', 'L:\Temp' | Out-Null
+'LocalDBData=L:\LocalDb', 'TEMP=L:\Temp', 'TMP=L:\Temp' >> $env:GITHUB_ENV
+```
+<sup><a href='/src/StartUpScript/Move-LocalDb-To-4KB-Volume.ps1#L1-L84' title='Snippet source file'>snippet source</a> | <a href='#snippet-Move-LocalDb-To-4KB-Volume.ps1' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+
 ## Building using Azure machines
 
 When using azure hosted machines for build agents, it makes sense to use the agent temp directory as defined by the `AGENT_TEMPDIRECTORY` environment variable. The reason for this is that the temp directory is located on a secondary drive. However this drive has some strange permissions that will cause run time errors, usually manifesting as a SqlException with `Could not open new database...`. To work around this run the following script at machine startup:

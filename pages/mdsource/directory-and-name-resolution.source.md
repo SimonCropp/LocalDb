@@ -82,6 +82,44 @@ Self hosted agents are worth excluding, as part of provisioning the machine rath
 ```
 
 
+## Disks with sectors over 4 KB
+
+SQL Server supports disks with a physical sector size of 512 bytes or 4 KB, and [no released version supports more](https://learn.microsoft.com/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size). Some NVMe disks report 8 KB or more. On one of those, LocalDB fails to start, or fails to create or open a database, with one of:
+
+ * Error 5178: `Cannot use file ... because it was originally formatted with sector size 4096 and is now on a volume with sector size 8192`.
+ * Error 5179: `Cannot use file ..., because it is on a volume with sector size 8192`.
+ * Error 5173, after `There have been 256 misaligned log IOs which required falling back to synchronous IO`.
+ * Error 945 on `mssqlsystemresource`, when only the LocalDB install directory is on such a disk.
+
+To confirm, run `fsutil fsinfo sectorinfo C:` from an elevated prompt, and take the larger of `PhysicalBytesPerSectorForAtomicity` and `PhysicalBytesPerSectorForPerformance`.
+
+On a machine that can be restarted, use the registry value that Microsoft's article above describes.
+
+
+### On GitHub hosted runners
+
+Some hosted Windows runners have a `C:` drive that reports 8 KB. Most report 4 KB, so the same build can fail on one run and pass on the next. [The problem is reported](https://github.com/actions/runner-images/issues/15621) for the `windows-2022` image.
+
+The registry value takes effect after a restart, which a job cannot do to its own runner. Instead, put the files on a virtual disk, which reports 4 KB whatever disk it is stored on. Four directories have to move, since SQL Server checks the disk of every file it opens:
+
+ * The LocalDB install directory.
+ * The [instance directory](#the-localdb-instance-directory).
+ * The data directory.
+ * The temp directory, if any test creates or attaches a database there.
+
+The script below moves all four. Save it in the repository, and run it in a step before the first one that uses LocalDB:
+
+```yml
+- name: Put LocalDB files on a 4 KB sector volume
+  shell: pwsh
+  run: ./Move-LocalDb-To-4KB-Volume.ps1
+```
+
+The steps after it get the data and temp directories from the `LocalDBData`, `TEMP` and `TMP` environment variables, so a step that sets one of those itself moves that directory back. The [build of this repository](/.github/workflows/build.yml) runs the same script.
+
+snippet: Move-LocalDb-To-4KB-Volume.ps1
+
+
 ## Building using Azure machines
 
 When using azure hosted machines for build agents, it makes sense to use the agent temp directory as defined by the `AGENT_TEMPDIRECTORY` environment variable. The reason for this is that the temp directory is located on a secondary drive. However this drive has some strange permissions that will cause run time errors, usually manifesting as a SqlException with `Could not open new database...`. To work around this run the following script at machine startup:
